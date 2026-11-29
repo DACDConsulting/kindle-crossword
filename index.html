@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Kindle Crossword</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  font-family: Arial, Helvetica, sans-serif;
+  background: #fff;
+  color: #000;
+  padding: 8px;
+  font-size: 16px;
+  -webkit-tap-highlight-color: transparent;
+}
+h1 { font-size: 20px; text-align: center; margin-bottom: 8px; }
+.controls { text-align: center; margin-bottom: 10px; }
+button {
+  background: #000;
+  color: #fff;
+  border: 2px solid #000;
+  padding: 10px 16px;
+  margin: 4px;
+  font-size: 16px;
+  cursor: pointer;
+  border-radius: 0;
+}
+button:active { background: #333; }
+#grid {
+  display: grid;
+  gap: 1px;
+  background: #000;
+  border: 2px solid #000;
+  margin: 0 auto 12px;
+  width: fit-content;
+}
+.cell {
+  width: 36px;
+  height: 36px;
+  background: #fff;
+  border: 1px solid #000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 20px;
+  font-weight: bold;
+  position: relative;
+  user-select: none;
+}
+.cell.black { background: #000; }
+.cell.active { background: #eee; }
+.cell.correct { color: green; }
+.cell.wrong { color: red; }
+.number {
+  position: absolute;
+  top: 1px;
+  left: 2px;
+  font-size: 10px;
+  font-weight: normal;
+}
+.clues {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.clue-section { flex: 1; min-width: 200px; }
+.clue-section h2 { font-size: 18px; margin-bottom: 6px; border-bottom: 2px solid #000; }
+.clue {
+  padding: 4px 0;
+  cursor: pointer;
+  font-size: 15px;
+}
+.clue.active { font-weight: bold; background: #eee; }
+#status { text-align: center; margin: 8px 0; font-weight: bold; min-height: 20px; }
+input[type="file"] { display: none; }
+@media (max-width: 400px) {
+  .cell { width: 28px; height: 28px; font-size: 16px; }
+}
+</style>
+</head>
+<body>
+<h1>Kindle Crossword</h1>
+<div class="controls">
+  <button onclick="loadSample()">Sample Puzzle</button>
+  <button onclick="generateSimple()">Generate Simple</button>
+  <button onclick="checkPuzzle()">Check</button>
+  <button onclick="revealAll()">Reveal</button>
+  <button onclick="document.getElementById('fileInput').click()">Load .puz</button>
+  <input type="file" id="fileInput" accept=".puz" onchange="loadPuz(event)">
+</div>
+<div id="status"></div>
+<div id="grid"></div>
+<div class="clues">
+  <div class="clue-section">
+    <h2>Across</h2>
+    <div id="across"></div>
+  </div>
+  <div class="clue-section">
+    <h2>Down</h2>
+    <div id="down"></div>
+  </div>
+</div>
+
+<script>
+// Simple crossword engine for Kindle e-ink
+let grid = [];
+let solution = [];
+let acrossClues = [];
+let downClues = [];
+let size = 5;
+let activeCell = {r:0, c:0};
+let direction = 'across'; // or 'down'
+
+function createEmptyGrid(n) {
+  grid = Array(n).fill(null).map(() => Array(n).fill(''));
+  solution = Array(n).fill(null).map(() => Array(n).fill(''));
+}
+
+function render() {
+  const g = document.getElementById('grid');
+  g.style.gridTemplateColumns = `repeat(${size}, 1fr)`;
+  g.innerHTML = '';
+  for (let r = 0; r < size; r++) {
+    for (let c = 0; c < size; c++) {
+      const cell = document.createElement('div');
+      cell.className = 'cell';
+      cell.dataset.r = r;
+      cell.dataset.c = c;
+      if (solution[r][c] === '#') {
+        cell.classList.add('black');
+      } else {
+        cell.textContent = grid[r][c] || '';
+        const num = getNumber(r, c);
+        if (num) {
+          const numEl = document.createElement('span');
+          numEl.className = 'number';
+          numEl.textContent = num;
+          cell.appendChild(numEl);
+        }
+        cell.onclick = () => selectCell(r, c);
+      }
+      if (r === activeCell.r && c === activeCell.c) cell.classList.add('active');
+      g.appendChild(cell);
+    }
+  }
+  renderClues();
+}
+
+function getNumber(r, c) {
+  if (solution[r][c] === '#') return null;
+  let num = 1;
+  for (let i = 0; i < size; i++) {
+    for (let j = 0; j < size; j++) {
+      if (solution[i][j] === '#') continue;
+      const isStart = (j === 0 || solution[i][j-1] === '#') || (i === 0 || solution[i-1][j] === '#');
+      if (isStart) {
+        if (i === r && j === c) return num;
+        num++;
+      }
+    }
+  }
+  return null;
+}
+
+function renderClues() {
+  const ac = document.getElementById('across');
+  const dn = document.getElementById('down');
+  ac.innerHTML = acrossClues.map((cl, i) => `<div class="clue" onclick="focusClue('across', ${i})">${cl.num}. ${cl.text}</div>`).join('');
+  dn.innerHTML = downClues.map((cl, i) => `<div class="clue" onclick="focusClue('down', ${i})">${cl.num}. ${cl.text}</div>`).join('');
+}
+
+function selectCell(r, c) {
+  if (solution[r][c] === '#') return;
+  activeCell = {r, c};
+  if (activeCell.r === r && activeCell.c === c) {
+    direction = direction === 'across' ? 'down' : 'across';
+  }
+  render();
+}
+
+function focusClue(dir, idx) {
+  direction = dir;
+  const clues = dir === 'across' ? acrossClues : downClues;
+  const cl = clues[idx];
+  for (let r = 0; r < size; r++) {
+    for (let c = 0; c < size; c++) {
+      if (getNumber(r, c) === cl.num) {
+        activeCell = {r, c};
+        render();
+        return;
+      }
+    }
+  }
+}
+
+document.addEventListener('keydown', (e) => {
+  if (e.key.length === 1 && e.key.match(/[a-zA-Z]/)) {
+    const {r, c} = activeCell;
+    if (solution[r][c] !== '#') {
+      grid[r][c] = e.key.toUpperCase();
+      moveNext();
+    }
+    render();
+  } else if (e.key === 'Backspace') {
+    grid[activeCell.r][activeCell.c] = '';
+    movePrev();
+    render();
+  } else if (e.key === 'ArrowRight') move(0, 1);
+  else if (e.key === 'ArrowLeft') move(0, -1);
+  else if (e.key === 'ArrowDown') move(1, 0);
+  else if (e.key === 'ArrowUp') move(-1, 0);
+});
+
+function move(dr, dc) {
+  let nr = activeCell.r + dr;
+  let nc = activeCell.c + dc;
+  while (nr >= 0 && nr < size && nc >= 0 && nc < size) {
+    if (solution[nr][nc] !== '#') {
+      activeCell = {r: nr, c: nc};
+      render();
+      return;
+    }
+    nr += dr; nc += dc;
+  }
+}
+
+function moveNext() {
+  if (direction === 'across') move(0, 1);
+  else move(1, 0);
+}
+
+function movePrev() {
+  if (direction === 'across') move(0, -1);
+  else move(-1, 0);
+}
+
+function loadSample() {
+  size = 11;
+  createEmptyGrid(11);
+  solution = [
+    ['G','O','K','U','#','#','#','#','#','#','#'],
+    ['#','#','#','#','#','#','#','#','#','#','#'],
+    ['L','U','F','F','Y','#','#','#','#','#','#'],
+    ['#','#','#','#','#','#','#','#','#','#','#'],
+    ['D','E','K','U','#','#','#','#','#','#','#'],
+    ['#','#','#','#','#','#','#','#','#','#','#'],
+    ['V','A','D','E','R','#','#','#','#','#','#'],
+    ['#','#','#','#','#','#','#','#','#','#','#'],
+    ['H','U','L','K','#','#','#','#','#','#','#'],
+    ['#','#','#','#','#','#','#','#','#','#','#'],
+    ['#','#','#','#','#','#','#','#','#','#','#']
+  ];
+  for (let i = 0; i < 11; i++) {
+    while (solution[i].length < 11) solution[i].push('#');
+  }
+  grid = solution.map(row => row.map(ch => ch === '#' ? '' : ''));
+  acrossClues = [
+    {num:1, text:'Saiyan hero (DBZ)'},
+    {num:3, text:'Pirate captain (One Piece)'},
+    {num:5, text:'Quirkless hero (MHA)'},
+    {num:7, text:'Dark lord (Star Wars)'},
+    {num:9, text:'Green smasher (Marvel)'}
+  ];
+  downClues = [
+    {num:2, text:'Jedi master (Star Wars)'},
+    {num:4, text:'Swordsman (One Piece)'},
+    {num:6, text:'Armored Avenger (Marvel)'},
+    {num:8, text:'Symbol of Peace (MHA)'},
+    {num:10, text:'Namekian (DBZ)'}
+  ];
+  status('Themed sample loaded (10 words)');
+  render();
+}
+
+function generateSimple() {
+  size = 7;
+  createEmptyGrid(7);
+  solution[0] = 'KINDLE#'.split('');
+  solution[2] = 'COLOR#'.split('');
+  solution[4] = 'SOFT##'.split('');
+  for (let i = 0; i < 7; i++) {
+    if (!solution[i][0]) solution[i] = Array(7).fill('#');
+  }
+  grid = solution.map(row => row.map(ch => ch === '#' ? '' : ''));
+  acrossClues = [
+    {num:1, text:'Amazon e-reader'},
+    {num:2, text:'Hue'},
+    {num:3, text:'Gentle'}
+  ];
+  downClues = [{num:1, text:'Display type'}];
+  status('Simple generated puzzle');
+  render();
+}
+
+function checkPuzzle() {
+  let correct = 0, total = 0;
+  for (let r = 0; r < size; r++) {
+    for (let c = 0; c < size; c++) {
+      if (solution[r][c] !== '#') {
+        total++;
+        const cell = document.querySelector(`[data-r="${r}"][data-c="${c}"]`);
+        if (grid[r][c] === solution[r][c]) {
+          correct++;
+          cell.classList.add('correct');
+        } else if (grid[r][c]) {
+          cell.classList.add('wrong');
+        }
+      }
+    }
+  }
+  status(`${correct}/${total} correct`);
+}
+
+function revealAll() {
+  for (let r = 0; r < size; r++) {
+    for (let c = 0; c < size; c++) {
+      if (solution[r][c] !== '#') grid[r][c] = solution[r][c];
+    }
+  }
+  status('Revealed');
+  render();
+}
+
+function status(msg) {
+  document.getElementById('status').textContent = msg;
+}
+
+function loadPuz(event) {
+  const file = event.target.files[0];
+  if (!file) return;
+  status('Full .puz support coming soon. Loading sample instead.');
+  loadSample();
+}
+
+loadSample();
+</script>
+</body>
+</html>
